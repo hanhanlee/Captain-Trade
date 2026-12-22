@@ -3,7 +3,7 @@
 
 每個交易日 13:15 一次，產出兩份獨立的 Telegram 訊息：
   1. 機會彙整 run_final_summary_check：四軌（V3/V5主/V5late/N 字底）watchlist
-     中現仍符合「>5000 張 + 過突破點 ≤ 3%」的票，給「進場」最後機會。
+     中現仍符合「前 5 日均量 ≥ 5000 張 + 過突破點 ≤ 3%」的票，給「進場」最後機會。
   2. 停損彙整 run_stop_loss_summary_check：Portfolio 有設停損的持股中現價
      ≤ 停損的票，給「出場」收尾風控提示，繞過 intraday_monitor 60 分鐘 cooldown。
 兩個函式分別寫 event_log 防重發，互不依賴。
@@ -16,7 +16,7 @@
       * 現價 ≥ 突破目標
       * 現價 ≤ 突破目標 × 1.03（buffer 3%）
       * 預估全日量 ≥ 前 5 日均量 × 1.3（V5/V3）或 B→C 期間日均量 × 1.3（N 字底）
-      * 預估全日量 ≥ 5000 張（MIN_LOTS）
+      * 前 5 日均量 ≥ 5000 張（MIN_LOTS；與各軌即時推播同基準，看「平常流動性」）
       * V5 型態 B 候選：盤中重驗守月線（沿用 intraday_v5_breakout 邏輯）
   - 防重發：每日只發一次。透過查 event_log 有沒有當日 `intraday_final_summary_sent`
     來阻擋同一分鐘 scheduler 多次觸發。
@@ -37,7 +37,7 @@ from typing import Iterable
 
 logger = logging.getLogger(__name__)
 
-MIN_LOTS = 5000              # 與四軌共同的量底
+MIN_LOTS = 5000              # 前 5 日均量下限（張）— 與四軌即時推播同基準
 BREAKOUT_BUFFER_PCT = 3.0    # 過熱濾網
 VOLUME_MULT = 1.3            # 量倍門檻（V3/V5；N 字底走自己的 vol gate）
 _TOTAL_TRADING_MINUTES = 270
@@ -189,7 +189,7 @@ def _alert_shioaji_unavailable(context: str) -> None:
 
 
 def _check_v3(item: dict, snap: dict, now: datetime) -> dict | None:
-    """V3 三線齊穿：現價同時 > MA5/10/20，過 max(MA) buffer 內，量 ≥ MIN_LOTS。"""
+    """V3 三線齊穿：現價同時 > MA5/10/20，過 max(MA) buffer 內，前 5 日均量 ≥ MIN_LOTS。"""
     price = _to_float(snap.get("last_price"))
     if price is None:
         return None
@@ -198,6 +198,8 @@ def _check_v3(item: dict, snap: dict, now: datetime) -> dict | None:
     ma20 = _to_float(item.get("ma20"))
     vol_ma5 = _to_float(item.get("vol_ma5"))
     if not (ma5 and ma10 and ma20 and vol_ma5):
+        return None
+    if vol_ma5 < MIN_LOTS:
         return None
     if not (price > ma5 and price > ma10 and price > ma20):
         return None
@@ -210,8 +212,6 @@ def _check_v3(item: dict, snap: dict, now: datetime) -> dict | None:
         return None
     est_vol, _ = _estimate_full_day_volume(total_vol, now)
     if est_vol < vol_ma5 * VOLUME_MULT:
-        return None
-    if est_vol < MIN_LOTS:
         return None
 
     return {
@@ -236,7 +236,7 @@ def _check_v5_common(item: dict, snap: dict, now: datetime) -> dict | None:
         return None
     target = _to_float(item.get("breakout_target"))
     avg5_vol = _to_float(item.get("vol_ma5"))
-    if target is None or avg5_vol is None or avg5_vol <= 0:
+    if target is None or avg5_vol is None or avg5_vol < MIN_LOTS:
         return None
     if price < target:
         return None
@@ -248,8 +248,6 @@ def _check_v5_common(item: dict, snap: dict, now: datetime) -> dict | None:
         return None
     est_vol, _ = _estimate_full_day_volume(total_vol, now)
     if est_vol < avg5_vol * VOLUME_MULT:
-        return None
-    if est_vol < MIN_LOTS:
         return None
 
     pat = item.get("pattern_type") or "?"
@@ -282,7 +280,7 @@ def _check_v5_common(item: dict, snap: dict, now: datetime) -> dict | None:
 
 
 def _check_n_pattern(item: dict, snap: dict, now: datetime) -> dict | None:
-    """N 字底：D > B + 過 B 點 buffer 內 + 量倍 + MIN_LOTS。"""
+    """N 字底：D > B + 過 B 點 buffer 內 + 量倍 + 前 5 日均量 ≥ MIN_LOTS。"""
     from modules.n_pattern_detector import is_breakout
 
     price = _to_float(snap.get("last_price"))
@@ -296,6 +294,10 @@ def _check_n_pattern(item: dict, snap: dict, now: datetime) -> dict | None:
 
     c_retrace = _to_float(item.get("c_retrace_pct"))
     if c_retrace is not None and c_retrace >= 50.0:
+        return None
+
+    vol_ma5 = _to_float(item.get("vol_ma5"))
+    if vol_ma5 is None or vol_ma5 < MIN_LOTS:
         return None
 
     total_vol = _to_float(snap.get("total_volume"))
@@ -314,8 +316,6 @@ def _check_n_pattern(item: dict, snap: dict, now: datetime) -> dict | None:
         return None
 
     est_lots = est_full_day_shares / 1000.0
-    if est_lots < MIN_LOTS:
-        return None
 
     return {
         "stock_id": item["stock_id"],
@@ -400,7 +400,7 @@ def _format_summary(
     section("N 字底", n_hits, fmt_n)
     section("搶V反轉（逆勢）", vr_hits, fmt_vr)
 
-    lines.append("⚠ 條件：>5000 張 + 過突破點 ≤ 3%")
+    lines.append("⚠ 條件：前 5 日均量 ≥ 5000 張 + 過突破點 ≤ 3%")
     lines.append("📊 報價來源：Shioaji")
     return "\n".join(lines)
 
