@@ -301,6 +301,7 @@ class ShioajiAdapter:
                 "high": snap.high,
                 "low": snap.low,
                 "total_volume": snap.total_volume,
+                "total_amount": getattr(snap, "total_amount", None),
                 "change_price": snap.change_price,
                 "change_rate": snap.change_rate,
                 "dist_to_limit_up_pct": dist_up,
@@ -314,6 +315,30 @@ class ShioajiAdapter:
         """查詢單一股票快照，供 UI 互動用。"""
         result = self.get_snapshots([stock_id])
         return result.get(str(stock_id))
+
+    def get_taiex_snapshot(self) -> dict | None:
+        """加權指數即時快照 {last_price, change_rate}；失敗回 None。"""
+        if not self.is_logged_in():
+            return None
+
+        def _fetch():
+            self._throttle()
+            return self._api.snapshots([self._api.Contracts.Indexs.TSE["001"]])[0]
+
+        try:
+            try:
+                snap = _fetch()
+            except Exception as exc:
+                if not (self._is_token_expired_error(exc)
+                        and self._maybe_relogin_after_token_expired()):
+                    raise
+                snap = _fetch()
+        except Exception as exc:
+            logger.warning("Shioaji 加權指數報價失敗：%s", exc)
+            return None
+        if not snap.close:
+            return None
+        return {"last_price": float(snap.close), "change_rate": snap.change_rate}
 
     # ── KBars ─────────────────────────────────────────────────────────────────
 

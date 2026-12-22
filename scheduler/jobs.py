@@ -926,6 +926,17 @@ def job_final_summary():
         logger.error(f"盤中 13:15 彙整推播失敗：{e}")
 
 
+@skip_if_not_trading_day
+def job_crash_leader(is_close: bool = False):
+    """股災逆勢族群監控：盤中每 5 分鐘偵測族群集結；13:37 用收盤價發總結。"""
+    try:
+        from modules.crash_leader import run_crash_leader_check
+        if run_crash_leader_check(is_close=is_close):
+            logger.info("股災逆勢族群：已推播（%s）", "收盤" if is_close else "盤中")
+    except Exception as e:
+        logger.error("股災逆勢族群監控失敗：%s", e, exc_info=True)
+
+
 def run_scheduler():
     """啟動排程器（blocking，適合獨立程序常駐）"""
     global _scheduler
@@ -1134,6 +1145,24 @@ def run_scheduler():
         name="盤中 13:15 收盤前彙整推播",
     )
 
+    # 股災逆勢族群：盤中每 5 分鐘（模組內限 09:30–13:25），收盤 13:37 總結
+    scheduler.add_job(
+        job_crash_leader,
+        CronTrigger(day_of_week="mon-fri", hour="9-13", minute="*/5", timezone="Asia/Taipei"),
+        id="crash_leader_intraday",
+        name="股災逆勢族群 盤中",
+        coalesce=True,
+    )
+    scheduler.add_job(
+        job_crash_leader,
+        CronTrigger(day_of_week="mon-fri", hour=13, minute=37, timezone="Asia/Taipei"),
+        kwargs={"is_close": True},
+        id="crash_leader_close",
+        name="股災逆勢族群 收盤總結 13:37",
+        misfire_grace_time=600,
+        coalesce=True,
+    )
+
     # 每日 03:00 log rotation：runtime/*.log > 50MB 就重啟對應服務 + gzip 歸檔
     # 凌晨非交易、非備份時段（DB 備份 06:50），重啟最不擾人。
     scheduler.add_job(
@@ -1185,6 +1214,7 @@ def run_scheduler():
     logger.info("  v5 狙擊手版 watchlist：週一至週五 08:55")
     logger.info("  v5 補抓軌道：週一至週五 09:15 + 13:00–13:24（共 26 次/天）")
     logger.info("  13:15 收盤前彙整推播：週一至週五 13:15（每日一次）")
+    logger.info("  股災逆勢族群：週一至週五 09:30–13:25（每 5 分鐘）+ 13:37 收盤總結")
     logger.info("  對外網址推播：每天 08:30")
     logger.info("  Log rotation：每天 03:00（> 50MB 自動 rotate + gzip，保留 7 天）")
 

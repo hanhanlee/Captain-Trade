@@ -749,6 +749,11 @@ def get_stock_list(force_refresh: bool = False) -> pd.DataFrame:
     return df
 
 
+def get_industry_chain() -> pd.DataFrame:
+    """全市場細產業對照（stock_id, industry, sub_industry）；需 backer/sponsor。"""
+    return _get("TaiwanStockIndustryChain")
+
+
 def get_taiwan_stock_trading_dates(
     start_date: str = "",
     end_date: str = "",

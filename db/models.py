@@ -106,6 +106,16 @@ class StockInfoCache(Base):
     updated_at = Column(DateTime, default=datetime.now)
 
 
+class StockSubIndustry(Base):
+    """細產業對照快取（FinMind TaiwanStockIndustryChain）；一檔可屬多個細產業"""
+    __tablename__ = "stock_sub_industry"
+
+    stock_id = Column(String(10), primary_key=True)
+    industry = Column(String(50), primary_key=True)
+    sub_industry = Column(String(100), primary_key=True)
+    updated_at = Column(DateTime, default=datetime.now)
+
+
 class FundamentalCache(Base):
     """基本面財務指標快取（季頻資料，90 天 TTL）"""
     __tablename__ = "fundamental_cache"

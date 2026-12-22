@@ -10,6 +10,12 @@ DATASET_CAP: dict[str, dict] = {
         "all_by_date": False,
         "single_day_only": False,
     },
+    "TaiwanStockIndustryChain": {   # 細產業（一檔可屬多條）；backer/sponsor 限定
+        "endpoint_type": "data",
+        "premium": True,
+        "all_by_date": False,
+        "single_day_only": False,
+    },
     "TaiwanStockTradingDate": {
         "endpoint_type": "data",
         "premium": False,
